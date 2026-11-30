@@ -82,15 +82,17 @@ restore_haf() {
 
 work_dir="$(mktemp -d)"
 trap 'restore_haf; rm -rf "$work_dir"' EXIT
-stubs="$work_dir/stubs"; mkdir -p "$stubs" "$work_dir/flaky" "$work_dir/failing"
+stubs="$work_dir/stubs"; mkdir -p "$stubs" "$work_dir/flaky" "$work_dir/failing" "$work_dir/parallel"
 printf '#!/bin/bash\necho STUB-DRIVER "$@"\n' > "$stubs/haf_app_driver.py"
+# A driver with client-side range processors (common-ci-configuration 3839feb and later)
+printf '#!/bin/bash\n# --process-python\necho STUB-DRIVER "$@" "parallelism=$REPTRACKER_SYNC_PARALLELISM" "pythonpath=$PYTHONPATH"\n' > "$work_dir/parallel/haf_app_driver.py"
 printf '#!/bin/bash\necho STUB-LEGACY "$@"\n' > "$stubs/run_with_reconnect.sh"
 # psql that cannot connect once, then works: the probe must retry
 printf '#!/bin/bash\nif [ ! -e "%s/flaky/failed" ]; then touch "%s/flaky/failed"; echo "psql: error: connection refused (test)" >&2; exit 2; fi\nexec "%s" "$@"\n' \
   "$work_dir" "$work_dir" "$(command -v psql)" > "$work_dir/flaky/psql"
 # psql whose query fails on a live connection: the probe must not guess
 printf '#!/bin/bash\necho "ERROR:  permission denied for table applications (test)" >&2\nexit 3\n' > "$work_dir/failing/psql"
-chmod +x "$stubs"/* "$work_dir/flaky/psql" "$work_dir/failing/psql"
+chmod +x "$stubs"/* "$work_dir/flaky/psql" "$work_dir/failing/psql" "$work_dir/parallel/haf_app_driver.py"
 
 failures=0
 fail() { echo "FAIL  $1"; [ -n "${2:-}" ] && printf '      %s\n' "$2"; failures=$((failures + 1)); }
@@ -176,6 +178,15 @@ fi
 
 expect "registered with its entry procedure" DRIVER
 expect "--stop-at-block reaches the driver" DRIVER "--stop-at-block=5" -- --postgres-url="$OWNER_URL" --stop-at-block=5
+
+# The concurrent massive sync (#34): by default on a driver that can run it, serial otherwise
+EXTRA_PATH="$work_dir/parallel" expect "massive sync on 4 connections by default" DRIVER \
+  "--lock=reputation_tracker --process-python=reptracker_parallel:process_blocks parallelism=4 pythonpath=$(cd "$(dirname "$PROCESS_BLOCKS")" && pwd)"
+EXTRA_PATH="$work_dir/parallel" REPTRACKER_SYNC_PARALLELISM=1 expect "REPTRACKER_SYNC_PARALLELISM=1 is the serial path" DRIVER \
+  "Massive sync runs serially \(REPTRACKER_SYNC_PARALLELISM=1\)"
+EXTRA_PATH="$work_dir/parallel" REPTRACKER_SYNC_PARALLELISM=many expect "an invalid parallelism is the serial path" DRIVER \
+  "REPTRACKER_SYNC_PARALLELISM='many' is not a positive integer; using 1"
+expect "a driver without --process-python runs serially" DRIVER "this haf_app_driver.py has no --process-python"
 EXTRA_PATH="$work_dir/flaky" expect "database down at the first attempt" DRIVER "attempt 1\): psql: error: connection refused \(test\); retrying"
 EXTRA_PATH="$work_dir/failing" expect "registry query fails" NONE "ERROR: could not read the HAF application registry: ERROR:  permission denied"
 expect "database unreachable" NONE "ERROR: could not connect" -- --postgres-url="postgresql://reptracker_owner@$POSTGRES_HOST:1/haf_block_log"

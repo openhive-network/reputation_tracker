@@ -60,6 +60,7 @@ reptracker/
 │   ├── reptracker_app.sql          # HAF context, tables, control functions
 │   ├── process_block_range.sql     # Block processing (6-phase CTE chain)
 │   ├── calculate_account_reputations.sql  # Reputation algorithm
+│   ├── parallel_sync.sql           # Concurrent massive sync: staging, apply
 │   └── builtin_roles.sql           # Database roles
 ├── backend/                         # Helper functions
 │   ├── operation_parsers/
@@ -75,6 +76,7 @@ reptracker/
 ├── scripts/                         # Shell scripts
 │   ├── install_app.sh
 │   ├── process_blocks.sh
+│   ├── reptracker_parallel.py      # Concurrent massive sync coordinator
 │   └── uninstall_app.sh
 └── tests/                           # Test suites
     ├── tavern/                      # API tests
@@ -132,7 +134,10 @@ permlinks (
 
 Reptracker uses HAF's context/fork handling with two stages:
 
-- **MASSIVE_PROCESSING**: Bulk sync with batched commits (10K blocks per batch)
+- **MASSIVE_PROCESSING**: Bulk sync with batched commits (10K blocks per batch). With
+  `REPTRACKER_SYNC_PARALLELISM` above 1 (default 4) the state-free part of the next ranges
+  is staged on worker connections while the driver applies each range in order
+  (`scripts/claude/processing.md`, "Concurrent massive sync")
 - **LIVE**: Single-block processing with immediate commits
 
 ### HAF Functions Used

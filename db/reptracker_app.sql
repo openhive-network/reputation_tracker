@@ -510,7 +510,10 @@ $$;
  * reptracker_massive_processing()
  * -------------------------------
  * Process a range of blocks during initial sync (MASSIVE_PROCESSING stage).
- * Optimized for throughput with synchronous_commit OFF.
+ * Optimized for throughput with synchronous_commit OFF. A range the concurrent
+ * massive sync staged and claimed in this transaction is applied from its staging
+ * (apply_staged_votes, db/parallel_sync.sql); any other one is processed by
+ * reptracker_block_range_data.
  *
  * @param _from  First block number to process
  * @param _to    Last block number to process
@@ -535,7 +538,13 @@ BEGIN
     __start_ts := clock_timestamp();
   END IF;
 
-  PERFORM reptracker_block_range_data(_from, _to);
+  -- The concurrent massive sync (db/parallel_sync.sql) staged the range and claimed
+  -- it in this transaction: only its ordered, stateful part is left to run here
+  IF staged_range_claimed(_from, _to) THEN
+    PERFORM apply_staged_votes(_from, _to);
+  ELSE
+    PERFORM reptracker_block_range_data(_from, _to);
+  END IF;
 
   IF _logs THEN
     __end_ts := clock_timestamp();

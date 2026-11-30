@@ -35,7 +35,9 @@ BEGIN
 -- Permlinks seen for the first time go in first, in a statement of their own, so the
 -- CTE chain below finds every permlink of the batch in the table (rows a data-modifying
 -- CTE inserts are not visible to the rest of its statement).
--- DO NOTHING avoids lock contention on existing permlinks
+-- DO NOTHING avoids lock contention on existing permlinks. In permlink order, as the
+-- concurrent massive sync's stagings insert theirs (stage_vote_permlinks), so that this
+-- insert and theirs never wait for each other in a cycle.
 INSERT INTO permlinks (permlink)
 SELECT DISTINCT p.permlink
 FROM operations_view ov
@@ -43,11 +45,14 @@ FROM operations_view ov
 CROSS JOIN LATERAL reptracker_backend.process_deleted_comment_operation(ov.body_value) AS p
 WHERE ov.op_type_id IN (__op_vote, __op_delete, __op_payout)
   AND ov.block_num BETWEEN _first_block_num AND _last_block_num
+ORDER BY p.permlink
 ON CONFLICT (permlink) DO NOTHING;
 
 --=====================================================================================
 -- MAIN CTE CHAIN: Extract, transform, and load vote operations
 --=====================================================================================
+-- The concurrent massive sync runs PHASE 1-3 in stage_vote_operations and PHASE 3-6
+-- in apply_staged_votes (db/parallel_sync.sql); a change to a phase is made there too.
 WITH
 
 -----------------------------------------------------------------------------------
