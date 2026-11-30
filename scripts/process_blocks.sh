@@ -14,7 +14,16 @@ print_help () {
     echo "  --stop-at-block=num  Allows to stop processing (sync) at given block"
     echo "  --help               Display this help screen and exit"
     echo
+    echo "ENVIRONMENT:"
+    echo "  REPTRACKER_SYNC_PARALLELISM  Worker connections the massive sync stages ranges ahead on"
+    echo "                               (default 4). 1 is the serial path. Above 1, haf_app_driver.py"
+    echo "                               runs scripts/reptracker_parallel.py as its range processor;"
+    echo "                               live sync stays on one session either way. The legacy"
+    echo "                               CALL main() loop ignores it."
+    echo
 }
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 POSTGRES_USER=${POSTGRES_USER:-"reptracker_owner"}
 POSTGRES_HOST=${POSTGRES_HOST:-"localhost"}
@@ -22,6 +31,7 @@ POSTGRES_PORT=${POSTGRES_PORT:-5432}
 POSTGRES_URL=${POSTGRES_URL:-""}
 PROCESS_BLOCK_LIMIT=${PROCESS_BLOCK_LIMIT:-null}
 REPTRACKER_SCHEMA=${REPTRACKER_SCHEMA:-"reptracker_app"}
+REPTRACKER_SYNC_PARALLELISM=${REPTRACKER_SYNC_PARALLELISM:-4}
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -154,6 +164,34 @@ choose_loop() {
     rm -f "$errfile"
 }
 
+# Sets PARALLEL_ARG to the driver arguments of the concurrent massive sync
+# (scripts/reptracker_parallel.py), or to none for the serial path. A value that is not a
+# positive integer, or a driver without --process-python (common-ci-configuration before
+# 3839feb), falls back to the serial path rather than stop the container.
+parallel_driver_arg() {
+    PARALLEL_ARG=()
+    case "$REPTRACKER_SYNC_PARALLELISM" in
+        ''|*[!0-9]*|0)
+            echo "WARNING: REPTRACKER_SYNC_PARALLELISM='$REPTRACKER_SYNC_PARALLELISM' is not a positive integer; using 1"
+            REPTRACKER_SYNC_PARALLELISM=1
+            ;;
+    esac
+    if [ "$REPTRACKER_SYNC_PARALLELISM" -le 1 ]; then
+        echo "Massive sync runs serially (REPTRACKER_SYNC_PARALLELISM=1)"
+        return 0
+    fi
+    if ! grep -q -- '--process-python' "$(command -v haf_app_driver.py)"; then
+        echo "WARNING: this haf_app_driver.py has no --process-python; massive sync runs serially"
+        return 0
+    fi
+    # reptracker_parallel.py reads both itself; PYTHONPATH is how the driver's
+    # --process-python import finds it.
+    export REPTRACKER_SYNC_PARALLELISM REPTRACKER_SCHEMA
+    export PYTHONPATH="${SCRIPT_DIR}${PYTHONPATH:+:${PYTHONPATH}}"
+    echo "Massive sync stages ranges ahead on $REPTRACKER_SYNC_PARALLELISM worker connections"
+    PARALLEL_ARG=(--process-python=reptracker_parallel:process_blocks)
+}
+
 process_blocks() {
     local n_blocks="${1:-null}"
     log_file="reptracker_sync.log"
@@ -178,12 +216,13 @@ process_blocks() {
                 echo "${REPTRACKER_SCHEMA} is registered in the HAF application registry as ${app_name}; running haf_app_driver.py"
                 local limit_arg=()
                 [ "$n_blocks" != "null" ] && limit_arg=(--stop-at-block="$n_blocks")
+                parallel_driver_arg
                 # The driver only calls process_blocks per range, where the processing role
                 # may not register indexes: main() does this at its start for the legacy loop
                 psql "$POSTGRES_ACCESS" -X -w -q -v ON_ERROR_STOP=on -c "SET SEARCH_PATH TO ${REPTRACKER_SCHEMA};" \
                     -c "SELECT ${REPTRACKER_SCHEMA}.register_missing_rep_indexes('${REPTRACKER_SCHEMA}');" >/dev/null \
                     || echo "WARNING: could not check that the partial index on hafd.operations is registered with HAF; starting block processing anyway"
-                exec haf_app_driver.py --app="${app_name}" --postgres-url="$POSTGRES_ACCESS" --lock=reputation_tracker "${limit_arg[@]}"
+                exec haf_app_driver.py --app="${app_name}" --postgres-url="$POSTGRES_ACCESS" --lock=reputation_tracker "${limit_arg[@]}" "${PARALLEL_ARG[@]}"
                 ;;
             noentry)
                 echo "WARNING: ${REPTRACKER_SCHEMA} is in the HAF application registry, but its entry procedure"

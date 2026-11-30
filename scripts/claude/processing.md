@@ -190,6 +190,56 @@ This produces scores roughly in range 25-75 for typical accounts.
 - HAF re-enters this stage for any catch-up of more than 101 blocks (e.g. after a restart). Those catch-ups request no vacuum: a VACUUM FULL holds an ACCESS EXCLUSIVE lock that stalls block processing and drops the table's visibility map
 - `permlinks` is insert-only and is never requested a vacuum; it is created with reloptions (`autovacuum_vacuum_insert_scale_factor = 0`, insert threshold 100000, `autovacuum_freeze_min_age = 0`, analyze threshold 1000000) so autovacuum keeps its visibility map and statistics current
 
+### Concurrent massive sync (`REPTRACKER_SYNC_PARALLELISM`)
+
+With `REPTRACKER_SYNC_PARALLELISM` above 1 (default 4), `scripts/process_blocks.sh` runs
+`haf_app_driver.py --process-python=reptracker_parallel:process_blocks`
+(`scripts/reptracker_parallel.py`, plumbing on balance_tracker's #145). The SQL half is
+`db/parallel_sync.sql`, installed per schema. A driver without `--process-python`
+(common-ci-configuration before 3839feb), or a value that is not a positive integer, falls
+back to the serial path with a WARNING. Live sync and the legacy `main()` loop are serial
+either way.
+
+Reputation can be split neither by account (a vote's effect depends on the voter's
+reputation at that moment) nor by independent ranges (a vote's previous rshares come from
+`active_votes` as the earlier ranges left it). So each range is split in two:
+
+1. **Staging, concurrent, ahead of the driver.** While the driver applies a range,
+   `REPTRACKER_SYNC_PARALLELISM` worker connections stage the ranges after it, one each (as
+   long as the longest range delivered so far), each in transactions of its own:
+   `stage_vote_permlinks` inserts the range's permlinks (committed alone, so concurrent
+   stagings wait for each other's permlinks only for that statement), then
+   `stage_vote_operations` writes PHASE 1-3 (operations, parsing, ids, `ranked_data`) into
+   the UNLOGGED `staged_votes` and marks the range complete in `staged_ranges`. Staging reads
+   `hafd.operations`/`hafd.accounts`, not the context's views (they show blocks up to the
+   context's committed block only, and a driver attaching or detaching the context holds
+   them locked), and refuses a range past `hive.app_get_irreversible_block()`, so it never
+   reads ahead of what HAF provides while hived replays.
+2. **Apply, serial, in the driver's transaction.** `begin_parallel_range` refuses (serial
+   path, no waiting on workers) outside massive sync (and then empties the staging), while
+   the context is attached, and when the driver's transaction holds a strong lock on the
+   schema. Otherwise the coordinator waits for the range's staging if one is in flight and
+   `claim_staged_range` marks the range for the transaction; `reptracker_massive_processing`
+   then runs `apply_staged_votes` (PHASE 3-6: previous votes from `active_votes`, its
+   delete/upsert, `calculate_account_reputations`) instead of `reptracker_block_range_data`.
+   A range not staged (the first after a start, a staging that failed, a range delivered
+   differently from the guess) is processed by `reptracker_block_range_data` as before.
+
+`stage_vote_operations` and `apply_staged_votes` hold the two halves of
+`reptracker_block_range_data`'s CTE chain: a change to a phase is made in both, and
+`tests/parallel_sync` fails while they differ on the test range.
+
+Crash safety: nothing staged is reputation state. A range is applied only in the
+transaction that moves the context, so a range is never applied twice; a range staged
+ahead and never applied is deleted by the next staging once the context has passed its
+first block; a crash recovery empties the UNLOGGED staging with its marker. Permlinks a
+staging inserted stay (a dictionary of irreversible blocks' names; the serial path inserts
+with `ON CONFLICT DO NOTHING`). `stage_vote_permlinks` locks `permlinks` before checking the
+context is detached, since attaching a forking context creates triggers on it. Both the
+stagings and `reptracker_block_range_data` insert permlinks in permlink order, so a serial
+range and a staging sharing permlinks never deadlock. `permlink_id`s differ from a serial
+sync's (insertion order); everything else is identical.
+
 ### Processing while hived replays
 
 The install opts the context in with `hive.app_context_set_early_block_processing()` (skipped with a NOTICE on a HAF without it). With hived's `psql-massive-index-policy = keep-monotonic`, `hive.app_next_iteration` then delivers irreversible blocks while hived still replays, with HAF's deferred core indexes missing. Block processing needs none of them: `reptracker_block_range_data()` reads `operations_view` by block range (`hive_operations_block_num_id_idx`, kept) and `accounts_view` by name (`uq_hive_accounst_name`, kept once haf#381 lands), and nothing else from hafd. The stage comes from `app_next_iteration`, which measures the distance to `hive.get_estimated_hive_head_block()` (the chain head from the clock), so the context stays in MASSIVE_PROCESSING while hived replays old blocks. Near the end of HAF's massive sync it can still reach the LIVE stage before HAF restores its indexes, so the LIVE path calls `finish_initial_sync()` (and, on a HAF without the registered index path below, `create_rep_indexes()`) only once `hive.is_instance_ready()` holds: the freeze vacuums and the non-concurrent `CREATE INDEX` on `hafd.operations` (which blocks hived's inserts) wait for HAF. A 10,000-block massive transaction reads `hafd.accounts` for about 5 s on average (14 h over the mainnet chain), so it holds up HAF's constraint re-attach for seconds, not minutes.
@@ -220,6 +270,18 @@ The install opts the context in with `hive.app_context_set_early_block_processin
 | `reptracker_block_range_data()` | `db/process_block_range.sql` | Main CTE chain - processes block range |
 | `calculate_account_reputations()` | `db/calculate_account_reputations.sql` | Ordered reputation calculation over a batch of votes |
 
+### Concurrent Massive Sync
+
+| Function | Location | Purpose |
+|----------|----------|---------|
+| `stage_vote_permlinks()` | `db/parallel_sync.sql` | Worker: insert a range's permlinks (irreversible ranges, detached context only) |
+| `stage_vote_operations()` | `db/parallel_sync.sql` | Worker: PHASE 1-3 of a range into `staged_votes`, mark it in `staged_ranges`; delete passed ranges |
+| `staged_range_complete()` | `db/parallel_sync.sql` | Whether exactly a range is staged |
+| `begin_parallel_range()` | `db/parallel_sync.sql` | Driver: whether a range may be applied from the staging |
+| `claim_staged_range()` / `staged_range_claimed()` | `db/parallel_sync.sql` | Driver: mark a staged range for this transaction / test the mark |
+| `apply_staged_votes()` | `db/parallel_sync.sql` | Driver: PHASE 3-6 and `calculate_account_reputations()` over a staged range |
+| `release_staging()` | `db/parallel_sync.sql` | Empty the staging once massive sync is over |
+
 ### Operation Parsers
 
 | Function | Location | Purpose |
@@ -242,7 +304,7 @@ The install opts the context in with `hive.app_context_set_early_block_processin
 | `main()` | `db/reptracker_app.sql` | Entry point - starts processing loop |
 | `register_missing_rep_indexes()` | `db/reptracker_app.sql` | At each start of block processing: registers the partial index an install skipped, or WARNs |
 | `reptracker_process_blocks()` | `db/reptracker_app.sql` | Dispatch to massive/single processing |
-| `reptracker_massive_processing()` | `db/reptracker_app.sql` | Bulk sync mode |
+| `reptracker_massive_processing()` | `db/reptracker_app.sql` | Bulk sync mode: a claimed staged range by `apply_staged_votes()`, any other by `reptracker_block_range_data()` |
 | `reptracker_single_processing()` | `db/reptracker_app.sql` | Live sync mode |
 | `is_initial_sync_finished()` | `db/reptracker_app.sql` | Whether the first LIVE iteration on a ready HAF has happened |
 | `finish_initial_sync()` | `db/reptracker_app.sql` | Set the marker, request post-sync freeze vacuums |

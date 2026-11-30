@@ -64,9 +64,11 @@ sandbox:
 # different things.
 #
 # Lightweight first: lint, then install of the candidate's SQL into a clone of
-# the shared 5M-block HAF, its block processing to block 5000000, CI's
+# the shared 5M-block HAF, its serial block processing to block 5000000, CI's
 # regression test (every account's reputation against hived's), the tavern
-# pattern tests (CI's pattern-test), and for full and canary tests/rewriter
+# pattern tests (CI's pattern-test), and for full and canary the concurrent
+# massive sync of a second instance compared with the serial one (CI's
+# parallel-sync-test), tests/rewriter
 # through the candidate's rewriter (CI's rewriter-test), an upgrade in place and
 # an uninstall followed by a fresh install (CI's setup-scripts-test).
 # CI's JMeter benchmarks and python api client tests aren't bound; see
@@ -79,7 +81,7 @@ verification:
     artifacts: ["test-results/quick/"]
   full:
     adapter: command
-    args: [".aidev/run-checks.sh", "full", "shellcheck", "sql-registered", "install", "sync", "regression", "tavern", "rewriter", "reinstall", "uninstall"]
+    args: [".aidev/run-checks.sh", "full", "shellcheck", "sql-registered", "install", "sync", "parallel", "regression", "tavern", "rewriter", "reinstall", "uninstall"]
     artifacts: ["test-results/full/"]
   baseline:
     adapter: command
@@ -87,7 +89,7 @@ verification:
     artifacts: ["test-results/baseline/"]
   canary:
     adapter: command
-    args: [".aidev/run-checks.sh", "canary", "shellcheck", "sql-registered", "install", "sync", "regression", "tavern", "rewriter", "reinstall", "uninstall"]
+    args: [".aidev/run-checks.sh", "canary", "shellcheck", "sql-registered", "install", "sync", "parallel", "regression", "tavern", "rewriter", "reinstall", "uninstall"]
     artifacts: ["test-results/canary/"]
   # There is no coverage measurement for SQL; `coverage` runs the tree-wide checks
   # (AIDEV runs it in the post-implementation scan only). `static` and `system`

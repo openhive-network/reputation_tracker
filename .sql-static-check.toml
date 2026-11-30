@@ -1,0 +1,9 @@
+# sql-static-check configuration for the reptracker repo.
+#
+# SQL-X01 (unknown table) blocks at zero: every table a query names must be
+# declared somewhere in this tree or here. Entries below are relations whose
+# DDL lives entirely in an external database — the HAF framework schema (hafd)
+# installed separately — and therefore cannot be parsed from this tree.
+
+[external_tables]
+applications = "HAF framework registry table (hafd.applications). HAF is an external dependency installed separately; its DDL is not part of this repo. reptracker_parallel.py queries it once at startup to look up the entry-procedure for the application's context."

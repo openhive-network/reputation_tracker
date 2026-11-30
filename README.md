@@ -234,6 +234,11 @@ Use `./scripts/install_app.sh --help` to see all available options.
 ./scripts/process_blocks.sh --stop-at-block=5000000
 ```
 
+The massive sync stages ranges ahead on `REPTRACKER_SYNC_PARALLELISM` worker connections
+(default 4; `1` is the serial path) and applies them in order on the driver's connection;
+live sync is serial either way. It needs a `haf_app_driver.py` with `--process-python`;
+with an older one the massive sync runs serially.
+
 Use `./scripts/process_blocks.sh --help` to see all available options.
 
 ### Start API Server

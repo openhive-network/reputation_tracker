@@ -2,7 +2,7 @@
 
 ## Overview
 
-Reptracker has six test suites validating different aspects:
+Reptracker has seven test suites validating different aspects:
 
 | Suite | Purpose | Framework | Location |
 |-------|---------|-----------|----------|
@@ -12,6 +12,7 @@ Reptracker has six test suites validating different aspects:
 | **Regression** | Compare against hived reference data | SQL + Python | `tests/regression/` |
 | **Functional** | Shell script validation | Bash | `tests/functional/` |
 | **Early block processing** | Processing while hived replays (keep-monotonic) | SQL | `tests/early_block_processing/` |
+| **Parallel sync** | Concurrent massive sync equals the serial one, survives kills | Bash + SQL | `tests/parallel_sync/` |
 
 ## Test Categories
 
@@ -131,6 +132,33 @@ Simulates in SQL what hived does during a massive sync, on a HAF database that h
 5. On a HAF with haf#510 only, the test drops the index again (status `missing`, as when hived builds a later registration CONCURRENTLY): the next LIVE block of the ready HAF is processed, calls no index builder and leaves the index missing; `hive.restore_indexes('hafd.operations')`, standing in for hived's indexes controller, then builds it.
 
 **Files:** `run_test.sh` (installs, starts `main()`, fills `hafd.operation_types` as hived does at start, starts `main()` again, reinstalls, then runs `early_block_processing.sql`), `skipped_registration.sql`, `registered_at_start.sql`, `early_block_processing.sql`. Fails at once if `hafd.operation_types` is not empty. The database is left modified: use a throwaway one. Requires a superuser (`haf_admin`).
+
+### Parallel Sync Test (`tests/parallel_sync/`)
+
+The concurrent massive sync (`scripts/reptracker_parallel.py`, `db/parallel_sync.sql`)
+against the serial one, on a database where the serial sync has synced `reptracker_app`
+(CI's `parallel-sync-test`, AIDEV's `parallel` step). `run_test.sh` installs a second
+instance in schema `reptracker_parallel` and syncs it to the same block with
+`haf_app_driver.py --process-python=reptracker_parallel:process_blocks` (parallelism 4):
+
+1. to 40% of the block;
+2. to 70%, with an EXCLUSIVE lock on `staged_ranges` holding the stagings before they mark
+   their range complete; the waiting staging backends are killed: the driver must go on
+   (their ranges processed serially) and log the failed staging;
+3. to the end, with a SHARE lock on `account_reputations` holding the driver mid-apply while
+   ranges are staged ahead; the driver process is killed (`kill -9`): its range must stay
+   uncommitted, and the restarted driver must apply it from the staging;
+4. at least two stagings seen running at once, some ranges applied from the staging;
+5. `compare_schemas.sql`: same block, `account_reputations` and `active_votes` (permlinks as
+   text, `permlink_id` being a surrogate) equal row for row, both ways.
+
+It then uninstalls `reptracker_parallel` and reinstalls the serial schema (the second
+install repointed `reptracker_endpoints` at it). Needs `haf_app_driver.py` with
+`--process-python` on PATH and python3 with psycopg2.
+
+`tests/process_blocks_selection` checks the driver arguments `scripts/process_blocks.sh`
+derives from `REPTRACKER_SYNC_PARALLELISM` (default 4, `1`, an invalid value, a driver
+without `--process-python`).
 
 ## Running Tests Locally
 

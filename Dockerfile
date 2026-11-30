@@ -1,8 +1,10 @@
 # syntax=registry.gitlab.syncad.com/hive/common-ci-configuration/dockerfile:1.5
-# Pinned to the c-c-c develop SHA tag that introduces python3 + py3-psycopg2
-# + /usr/local/bin/install_with_app_lock.py (the wrapper used by install_app.sh).
-# Bump when c-c-c publishes a new semver tag that includes the wrapper.
-ARG PSQL_CLIENT_VERSION=da9ffb6003edfb5cbaf1dfcde8e1847667af7d24
+# Pinned to a c-c-c develop SHA tag with python3 + py3-psycopg2
+# + /usr/local/bin/install_with_app_lock.py (the wrapper used by install_app.sh)
+# + haf_app_driver.py's --process-python (the concurrent massive sync,
+# scripts/reptracker_parallel.py), which 3839feb adds.
+# Bump when c-c-c publishes a new semver tag that includes them.
+ARG PSQL_CLIENT_VERSION=3839feb0c30846aa3ae262143f216a3c1a0fa20b
 FROM registry.gitlab.syncad.com/hive/common-ci-configuration/psql:${PSQL_CLIENT_VERSION} AS psql
 
 FROM psql as version-calculcation
@@ -56,6 +58,7 @@ USER hived
 COPY scripts/install_app.sh /app/scripts/install_app.sh
 COPY scripts/uninstall_app.sh /app/scripts/uninstall_app.sh
 COPY scripts/process_blocks.sh /app/scripts/process_blocks.sh
+COPY scripts/reptracker_parallel.py /app/scripts/reptracker_parallel.py
 COPY db /app/db
 COPY backend /app/backend
 COPY --from=version-calculcation /home/hived/src/endpoints /app/endpoints

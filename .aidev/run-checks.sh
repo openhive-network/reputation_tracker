@@ -18,9 +18,16 @@
 #                     function is VOLATILE, the endpoints answer in a READ ONLY
 #                     transaction as reptracker_user)
 #   - sync            the candidate's block processing over the clone's 5,000,000
-#                     blocks (haf_app_driver.py, as scripts/process_blocks.sh runs it),
-#                     then ANALYZE, then the vacuum requests (no permlinks request,
-#                     its reloptions, the post-sync freeze requests)
+#                     blocks (haf_app_driver.py, as scripts/process_blocks.sh runs it
+#                     with REPTRACKER_SYNC_PARALLELISM=1: the serial path), then
+#                     ANALYZE, then the vacuum requests (no permlinks request, its
+#                     reloptions, the post-sync freeze requests)
+#   - parallel        tests/parallel_sync: a second instance (reptracker_parallel) synced
+#                     to the same block by the concurrent massive sync
+#                     (scripts/reptracker_parallel.py, parallelism 4), its stagings and
+#                     then its driver killed mid-sync, equal to the serial sync in
+#                     account_reputations and active_votes; then the second instance
+#                     uninstalled and the serial schema reinstalled
 #   - regression      tests/regression: every account's reputation at block 5,000,000
 #                     against hived's reputation_api.get_account_reputations dump
 #   - tavern          the tavern pattern tests (tests/tavern) against PostgREST over
@@ -42,7 +49,7 @@
 #
 # Every step after install needs the shared HAF (sandbox.external haf, provider
 # haf/haf); the clone is dropped when the script exits, pass or fail. sync needs
-# install; regression, tavern and rewriter need sync. Reports go to test-results/<suite>/:
+# install; parallel, regression, tavern and rewriter need sync. Reports go to test-results/<suite>/:
 # junit.xml (one case per step) plus tavern.xml and rewriter.xml. A step that exits
 # SKIP (77) is reported skipped, with its log's last line as the reason.
 set -uo pipefail
@@ -244,6 +251,11 @@ check_vacuum_requests() {
     fi
 }
 
+# Right after sync, while the serial schema holds exactly what the serial sync wrote.
+parallel_sync() {
+    bash tests/parallel_sync/run_test.sh --postgres-url="$REPTRACKER_TEST_DB_URL" --source-dir="$stage"
+}
+
 # tests/regression/run_test.sh against the clone: install the test schema, load
 # hived's reputation dump, compare every account, expect no difference. The dump is
 # loaded server-side (one COPY, then dump_current_account_stats per row in one
@@ -298,6 +310,7 @@ for s in "$@"; do
         sql-registered) step sql-registered sql_registered ;;
         install) step install install ;;
         sync) step sync needs_clone sync_blocks ;;
+        parallel) step parallel needs_sync parallel_sync ;;
         regression) step regression needs_sync regression ;;
         tavern) step tavern needs_sync python3 .aidev/reptracker_tavern.py "$out" ;;
         rewriter) step rewriter needs_sync python3 .aidev/reptracker_rewriter.py "$out" ;;
