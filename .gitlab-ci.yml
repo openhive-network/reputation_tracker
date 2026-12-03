@@ -172,6 +172,7 @@ detect_changes:
     HAF_APP_SKIP_PATTERNS: '^tests/|^docs/|^\.aidev/|\.md$|^README|^CHANGELOG|^LICENSE|^\.gitlab-ci\.yml$'
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 # =============================================================================
 # Dynamic Upstream Image Detection
@@ -214,6 +215,7 @@ extract-swagger-json:
     INPUT_SQL_SWAGGER_FILE: "${CI_PROJECT_DIR}/endpoints/endpoint_schema.sql"
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 generate_python_api_client:
   extends: .python_api_package_generate
@@ -223,6 +225,7 @@ generate_python_api_client:
     artifacts: true
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 build_python_api_client_wheel:
   extends: .python_api_package_build
@@ -232,6 +235,7 @@ build_python_api_client_wheel:
     artifacts: true
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 generate-wax-spec:
   extends: .generate_swagger_package
@@ -249,6 +253,7 @@ generate-wax-spec:
     artifacts: true
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 prepare_haf_data:
   extends: .haf_app_prepare_data_with_find
@@ -261,6 +266,7 @@ prepare_haf_data:
   - public-runner-docker
   - data-cache-storage
   - fast
+  - $RUNNER_TRUST
 
 .docker-build-template:
   extends: .docker_image_builder_job_template
@@ -309,6 +315,7 @@ prepare_haf_data:
     echo -e "\e[0Ksection_end:$(date +%s):build\r\e[0K"
   tags:
   - bigjob
+  - $RUNNER_TRUST
 
 docker-setup-docker-image-build:
   extends: .docker-build-template
@@ -321,6 +328,7 @@ docker-setup-docker-image-build:
     TARGET: "full-ci"
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 sync:
   extends:
@@ -456,6 +464,7 @@ sync:
   - public-runner-docker
   - data-cache-storage
   - fast
+  - $RUNNER_TRUST
 
 # =============================================================================
 # DinD Test Template
@@ -523,6 +532,7 @@ sync:
   - public-runner-docker
   - data-cache-storage
   - fast
+  - $RUNNER_TRUST
 
 # Template for Tavern-based tests (uses centralized common-ci template)
 .test-with-docker-compose-tavern:
@@ -559,6 +569,7 @@ sync:
   - public-runner-docker
   - data-cache-storage
   - fast
+  - $RUNNER_TRUST
 
 test_python_api_wheel:
   extends: .python_api_package_test
@@ -568,6 +579,7 @@ test_python_api_wheel:
     artifacts: true
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 # One call of the installed wheel through the transport of its runtime package
 # (hiveio_api_client), against the first public endpoint that answers.
@@ -612,6 +624,7 @@ python_api_client_test:
     EOF
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 regression-test:
   extends: .test-with-docker-compose
@@ -691,6 +704,7 @@ early-block-processing-test:
     ./tests/early_block_processing/run_test.sh --host=haf
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 # Which loop scripts/process_blocks.sh starts in each state of the HAF application
 # registry (#12), on an empty HAF database, with the driver and the legacy loop stubbed.
@@ -715,6 +729,7 @@ process-blocks-selection-test:
     ./tests/process_blocks_selection/run_test.sh --host=haf
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 performance-test:
   extends: .test-with-docker-compose
@@ -826,6 +841,7 @@ deploy_python_api_packages_to_gitlab:
   - job: python_api_client_test
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 # Publish to registry.hive.blog - pull/retag/push only, no rebuild.
 # The images were built (and tagged with the release version) by
@@ -836,6 +852,7 @@ publish_images:
     PUBLISH_IMAGES: "reputation_tracker postgrest-rewriter"
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 deploy-wax-spec-dev-package:
   extends: .npm_deploy_package_template
@@ -856,6 +873,7 @@ deploy-wax-spec-dev-package:
     artifacts: true
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 deploy-wax-spec-production-public-npm:
   extends: .registry_npmjs_org_deploy_package_template
@@ -876,6 +894,7 @@ deploy-wax-spec-production-public-npm:
     artifacts: true
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 cleanup_haf_cache_manual:
   extends: .cleanup_cache_manual_template
@@ -886,3 +905,4 @@ cleanup_haf_cache_manual:
   - public-runner-docker
   - data-cache-storage
   - fast
+  - $RUNNER_TRUST
