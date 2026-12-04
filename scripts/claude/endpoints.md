@@ -85,6 +85,8 @@ Get the reputation tracker version (git commit hash).
 
 **Returns**: `TEXT` - Git commit hash
 
+The hash is recorded at install: from `scripts/set_version_in_sql.pgsql` (generated from `.git` at build), overridden by `REPTRACKER_GIT_HASH` when set (the AIDEV-published image carries it, see `.aidev/README.md`).
+
 **Response Headers**: `Cache-Control: public, max-age=100000`
 
 **Examples**:

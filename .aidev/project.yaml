@@ -101,3 +101,51 @@ verification:
     artifacts: ["test-results/coverage/"]
 
 capabilities: []
+
+# AIDEV builds and pushes the images CI's docker-setup-docker-image-build job
+# builds (scripts/ci-helpers/build_docker_image.sh: bake's `full` target, then
+# Dockerfile.rewriter), tagged `:<short-sha>` on every promote to
+# branches.integration. `inputs` lists what each Dockerfile COPYs, so a promote
+# that changes none of it re-tags the previous digest instead of building. The
+# per-commit build args CI passes (GIT_COMMIT_SHA, GIT_LAST_COMMIT_DATE, ...)
+# would rebuild on every commit, so the main image names its commit through
+# stamp_env instead, which scripts/install_app.sh records as the app's version.
+# There is no stable channel: develop is merged by hand and CI keeps `:latest`.
+publish:
+  images:
+    - name: reptracker
+      repository: registry.gitlab.syncad.com/hive/reputation_tracker
+      dockerfile: Dockerfile
+      context: .
+      target: full
+      args:
+        GIT_CURRENT_BRANCH: ${AIDEV_COMMIT_BRANCH}
+      inputs:
+        - Dockerfile
+        - backend
+        - db
+        - endpoints
+        - scripts/install_app.sh
+        - scripts/uninstall_app.sh
+        - scripts/process_blocks.sh
+        - scripts/reptracker_parallel.py
+        - scripts/generate_version_sql.sh
+        - docker/scripts/block-processing-healthcheck.sh
+        - docker/scripts/docker_entrypoint.sh
+      stamp_env:
+        REPTRACKER_GIT_HASH: ${AIDEV_COMMIT_SHA}
+    - name: postgrest-rewriter
+      repository: registry.gitlab.syncad.com/hive/reputation_tracker/postgrest-rewriter
+      dockerfile: Dockerfile.rewriter
+      context: .
+      args:
+        GIT_CURRENT_BRANCH: ${AIDEV_COMMIT_BRANCH}
+      inputs:
+        - Dockerfile.rewriter
+        - docker/reputation_tracker_nginx.conf.template
+        - docker/rewriter_entrypoint.sh
+        - endpoints/rewrite_rules.conf
+        - endpoints/rpc_arguments.lua
+  channels:
+    integration: integration
+  credentials: hive-registry
