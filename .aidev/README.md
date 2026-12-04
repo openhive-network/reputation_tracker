@@ -126,3 +126,28 @@ checks with no commit here; a change only needs a commit when something breaks.
 `environment.image` is the seed pin AIDEV's consumers read before a slot is resolved
 (the base's digest at adoption); it is not the image the checks run in and does not
 have to move. See AIDEV's `docs/operations/project-test-runtimes.md`, *A followed base*.
+
+## Published images (`publish:`)
+
+On every promote to `aidev/integration` AIDEV builds the two images CI's
+`docker-setup-docker-image-build` job builds and pushes them as `:<short-sha>` (the first
+8 hex of the commit, the tag the stack harness resolves), moving `:integration` with them:
+`registry.gitlab.syncad.com/hive/reputation_tracker` (`Dockerfile`, target `full`) and
+`.../postgrest-rewriter` (`Dockerfile.rewriter`). It logs in with the project secret
+`hive-registry`. CI still builds and publishes the same repositories, including `:latest`
+on develop. Removing CI's image jobs is a separate decision.
+
+Each image's `inputs` are the paths its Dockerfile `COPY`s. A promote that changes none
+of them re-tags the previous digest (`reused-unchanged`) and does not build. When a
+Dockerfile gains a `COPY`, add that path to `inputs`. `docker-bake.hcl` is not an input:
+AIDEV builds the Dockerfile directly. The publish builds from a `git archive` export, so
+the build has no `.git`. The per-commit build args CI derives from git
+(`GIT_COMMIT_SHA`, `GIT_LAST_COMMIT_DATE`, `GIT_LAST_LOG_MESSAGE`,
+`GIT_LAST_COMMITTER`, `BUILD_TIME`) would make every commit a new image, so they are not
+passed and those labels are empty. Only `GIT_CURRENT_BRANCH` is passed (the integration
+branch). Without `.git`, the version stage writes an empty `set_version_in_sql.pgsql`.
+The commit instead reaches the main image's config as `REPTRACKER_GIT_HASH` through
+`stamp_env`, and `scripts/install_app.sh` records it with `set_version()`, so `/version`
+reports the promoted commit. `org.opencontainers.image.revision` is stamped too. No
+`API_VERSION` is passed (CI derives it from `git describe --tags`), so the OpenAPI
+version reads the Dockerfile default `0.0.0-dev`.

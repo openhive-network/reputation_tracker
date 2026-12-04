@@ -135,6 +135,10 @@ install_schema() {
 
   # Version injection
   psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -c "SET SEARCH_PATH TO ${REPTRACKER_SCHEMA};" -f "$SRCPATH/scripts/set_version_in_sql.pgsql"
+  # An image published by AIDEV is not rebuilt per commit; its config names the commit
+  if [[ -n "${REPTRACKER_GIT_HASH:-}" ]]; then
+    psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -v git_hash="$REPTRACKER_GIT_HASH" <<< "SET SEARCH_PATH TO ${REPTRACKER_SCHEMA}; SELECT set_version(:'git_hash');"
+  fi
 
   # Grant permissions to reptracker_user
   psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on  -c "SET ROLE reptracker_owner;GRANT USAGE ON SCHEMA ${REPTRACKER_SCHEMA} to reptracker_user;"

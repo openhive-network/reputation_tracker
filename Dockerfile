@@ -16,7 +16,9 @@ USER hived
 
 COPY --chown=hived:users . /home/hived/src
 WORKDIR /home/hived/src
-RUN scripts/generate_version_sql.sh $(pwd)
+# A publish builds from a `git archive` export with no .git; that image names its
+# commit at install time through REPTRACKER_GIT_HASH instead (scripts/install_app.sh)
+RUN if [ -e .git ]; then scripts/generate_version_sql.sh "$(pwd)"; else : > scripts/set_version_in_sql.pgsql; fi
 RUN sed -i 's|"version": "[^"]*"|"version": "'"$API_VERSION"'"|' endpoints/endpoint_schema.sql \
     && sed -i 's|^  version: .*|  version: '"$API_VERSION"'|' endpoints/endpoint_schema.sql
 
