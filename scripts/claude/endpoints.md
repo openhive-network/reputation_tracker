@@ -108,6 +108,8 @@ Returns the OpenAPI 3.1.0 specification for the API.
 
 **Returns**: `JSON` - Full OpenAPI spec
 
+`info.version` is CI's `git describe --tags`, written by the Dockerfile's version stage from the `API_VERSION` build arg (default `0.0.0-dev`), or at install from `REPTRACKER_API_VERSION` when set (the AIDEV-published image carries it, see `.aidev/README.md`).
+
 ```bash
 curl http://localhost:3000/reputation-api/
 ```

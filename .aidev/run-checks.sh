@@ -43,7 +43,8 @@
 #   - reinstall       scripts/install_app.sh again over the installed, synced schema
 #                     (an upgrade in place, as CI's setup-scripts-test), then the
 #                     synced block is checked to be unchanged and the volatility
-#                     check is run again
+#                     check is run again; it installs with REPTRACKER_API_VERSION set,
+#                     as an AIDEV-published image does, and checks root() serves it
 #   - uninstall       scripts/uninstall_app.sh, then the context and schemas are gone,
 #                     then install again from scratch
 #
@@ -281,13 +282,19 @@ regression() {
     fi
 }
 
+# The OpenAPI version an AIDEV-published image's config carries (stamp_env).
+STAMPED_API_VERSION="v0.0.0-aidev-stamp-1-g0123abcd"
+
 reinstall() {
-    local before after
+    local before after served
     before="$(current_block)" || return 1
-    (cd "$stage" && bash scripts/install_app.sh --postgres-url="$REPTRACKER_TEST_DB_URL") || return 1
+    (cd "$stage" && REPTRACKER_API_VERSION="$STAMPED_API_VERSION" bash scripts/install_app.sh --postgres-url="$REPTRACKER_TEST_DB_URL") || return 1
     after="$(current_block)" || return 1
     echo "synced block before $before, after $after"
     [ "$before" = "$after" ] || { echo "reinstalling over a synced schema moved its block"; return 1; }
+    served="$(q -Atc "select reptracker_endpoints.root()->'info'->>'version'")" || return 1
+    echo "OpenAPI info.version $served"
+    [ "$served" = "$STAMPED_API_VERSION" ] || { echo "REPTRACKER_API_VERSION=$STAMPED_API_VERSION was not written into the OpenAPI document"; return 1; }
     check_endpoint_volatility
 }
 
