@@ -93,6 +93,20 @@ if [[ -z "${HAF_INSTALL_LOCK_HELD:-}" ]]; then
   fi
 fi
 
+# The OpenAPI document with its info.version set to $REPTRACKER_API_VERSION when that
+# is set, as the Dockerfile's version stage sets it from API_VERSION at build: an image
+# published by AIDEV is not rebuilt per commit, so its config carries git describe
+endpoint_schema_with_api_version() {
+  if [[ -z "${REPTRACKER_API_VERSION:-}" ]]; then
+    cat "$1"
+    return
+  fi
+  local v="${REPTRACKER_API_VERSION//\\/\\\\}"
+  v="${v//|/\\|}"
+  v="${v//&/\\&}"
+  sed -e 's|"version": "[^"]*"|"version": "'"$v"'"|' -e 's|^  version: .*|  version: '"$v"'|' "$1"
+}
+
 install_schema() {
   echo "Installing schema..."
   # Core roles and schema setup
@@ -103,7 +117,8 @@ install_schema() {
   psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -c "SET custom.is_forking = '$IS_FORKING'; SET SEARCH_PATH TO ${REPTRACKER_SCHEMA};" -f "$SRCPATH/db/reptracker_app.sql"
 
   # Endpoints
-  psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -c "SET custom.swagger_url = '$SWAGGER_URL'; SET SEARCH_PATH TO ${REPTRACKER_SCHEMA};" -f "$SRCPATH/endpoints/endpoint_schema.sql"
+  endpoint_schema_with_api_version "$SRCPATH/endpoints/endpoint_schema.sql" \
+    | psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -c "SET custom.swagger_url = '$SWAGGER_URL'; SET SEARCH_PATH TO ${REPTRACKER_SCHEMA};" -f -
   psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -c "SET SEARCH_PATH TO ${REPTRACKER_SCHEMA};" -f "$SRCPATH/endpoints/get_reputation.sql"
   psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -c "SET SEARCH_PATH TO ${REPTRACKER_SCHEMA};" -f "$SRCPATH/endpoints/get_rep_last_synced_block.sql"
   psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -c "SET SEARCH_PATH TO ${REPTRACKER_SCHEMA};" -f "$SRCPATH/endpoints/get_rep_sync_status.sql"

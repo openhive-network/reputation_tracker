@@ -110,6 +110,9 @@ capabilities: []
 # per-commit build args CI passes (GIT_COMMIT_SHA, GIT_LAST_COMMIT_DATE, ...)
 # would rebuild on every commit, so the main image names its commit through
 # stamp_env instead, which scripts/install_app.sh records as the app's version.
+# CI's API_VERSION (git describe --tags) reaches it the same way, as
+# REPTRACKER_API_VERSION, which scripts/install_app.sh writes into the OpenAPI
+# document's info.version.
 # There is no stable channel: develop is merged by hand and CI keeps `:latest`.
 publish:
   images:
@@ -134,6 +137,7 @@ publish:
         - docker/scripts/docker_entrypoint.sh
       stamp_env:
         REPTRACKER_GIT_HASH: ${AIDEV_COMMIT_SHA}
+        REPTRACKER_API_VERSION: ${AIDEV_COMMIT_DESCRIBE}
     - name: postgrest-rewriter
       repository: registry.gitlab.syncad.com/hive/reputation_tracker/postgrest-rewriter
       dockerfile: Dockerfile.rewriter

@@ -149,5 +149,12 @@ branch). Without `.git`, the version stage writes an empty `set_version_in_sql.p
 The commit instead reaches the main image's config as `REPTRACKER_GIT_HASH` through
 `stamp_env`, and `scripts/install_app.sh` records it with `set_version()`, so `/version`
 reports the promoted commit. `org.opencontainers.image.revision` is stamped too. No
-`API_VERSION` is passed (CI derives it from `git describe --tags`), so the OpenAPI
-version reads the Dockerfile default `0.0.0-dev`.
+`API_VERSION` is passed either, so the image's OpenAPI document holds the Dockerfile
+default `0.0.0-dev`. CI derives `API_VERSION` from `git describe --tags`; AIDEV stamps
+the same value (`${AIDEV_COMMIT_DESCRIBE}`) as `REPTRACKER_API_VERSION`, and
+`scripts/install_app.sh` writes it into the OpenAPI document's `info.version` when it
+installs `endpoints/endpoint_schema.sql`, so `/` reports CI's version for the commit.
+With no tag reachable from the commit AIDEV stamps nothing and `0.0.0-dev` stays. The
+`reinstall` step of `.aidev/run-checks.sh` checks the stamp reaches `root()`. The
+postgrest-rewriter serves no OpenAPI document; only its
+`org.opencontainers.image.version` label reads `0.0.0-dev`.
